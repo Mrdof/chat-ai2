@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#14232b">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Chat AI</title>
+<style>
+:root{--bg:#f3f1ec;--panel:#fff;--ink:#17252c;--muted:#6b7a82;--me:#14232b;--meink:#f3f1ec;--bot:#e4e9e6;--accent:#1f8a70;--line:#d8ddd9}
+@media (prefers-color-scheme:dark){:root{--bg:#0e171c;--panel:#16232a;--ink:#e8ecea;--muted:#8a9aa2;--me:#1f8a70;--meink:#fff;--bot:#1d2e36;--accent:#3cc4a1;--line:#27383f}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top)}
+header{display:flex;align-items:center;gap:8px;padding:10px 14px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:17px;margin:0;flex:1;font-weight:650}
+button{font:inherit;border:0;border-radius:10px;padding:9px 14px;background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+#chat{flex:1;overflow-y:auto;padding:14px;display:flex;flex-direction:column;gap:10px}
+.msg{max-width:88%;padding:10px 13px;border-radius:16px;white-space:pre-wrap;word-wrap:break-word}
+.me{align-self:flex-end;background:var(--me);color:var(--meink);border-bottom-right-radius:4px}
+.bot{align-self:flex-start;background:var(--bot);border-bottom-left-radius:4px}
+.bot pre{background:#0e171c;color:#e8ecea;padding:10px;border-radius:8px;overflow-x:auto;margin:6px 0;white-space:pre}
+.bot code{font-family:ui-monospace,Menlo,monospace;font-size:14px}
+.empty{margin:auto;text-align:center;color:var(--muted);max-width:280px}
+form{display:flex;gap:8px;padding:10px 12px calc(10px + env(safe-area-inset-bottom));background:var(--panel);border-top:1px solid var(--line)}
+textarea{flex:1;resize:none;font:inherit;color:var(--ink);background:var(--bg);border:1px solid var(--line);border-radius:12px;padding:10px 12px;max-height:120px}
+dialog{border:0;border-radius:16px;padding:18px;width:min(92vw,420px);background:var(--panel);color:var(--ink)}
+dialog::backdrop{background:rgba(0,0,0,.5)}
+label{display:block;font-size:14px;color:var(--muted);margin:12px 0 4px}
+input,select{width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+.row{display:flex;gap:8px;margin-top:16px;justify-content:flex-end}
+.hint{font-size:13px;color:var(--muted);margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Chat AI</h1>
+  <button class="ghost" id="newBtn">Chat baru</button>
+  <button class="ghost" id="setBtn">Pengaturan</button>
+</header>
+<div id="chat"></div>
+<form id="form">
+  <textarea id="input" rows="1" placeholder="Tulis pesan..."></textarea>
+  <button id="send" type="submit">Kirim</button>
+</form>
+
+<dialog id="dlg">
+  <strong>Pengaturan</strong>
+  <label for="prov">Penyedia AI</label>
+  <select id="prov">
+    <option value="gemini">Google Gemini</option>
+    <option value="groq">Groq</option>
+    <option value="openrouter">OpenRouter</option>
+  </select>
+  <label for="key">API key</label>
+  <input id="key" type="password" autocomplete="off" placeholder="Tempel API key di sini">
+  <label for="model">Model</label>
+  <input id="model">
+  <div class="hint">Key disimpan hanya di perangkat ini dan dikirim langsung ke penyedia yang dipilih.</div>
+  <div class="row"><button class="ghost" id="cancel" type="button">Batal</button><button id="save" type="button">Simpan</button></div>
+</dialog>
+
+<script>
+const PRESET = {
+  gemini:{model:"gemini-4-hydrogen"},
+  groq:{model:"llama-3.3-70b-versatile"},
+  openrouter:{model:"meta-llama/llama-3.3-70b-instruct:free"}
+};
+const $ = id => document.getElementById(id);
+let cfg = load("cfg", {prov:"gemini", key:"", model:PRESET.gemini.model});
+let msgs = load("msgs", []);
+
+function load(k, d){ try{ const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; }catch(e){ return d; } }
+function save(k, v){ try{ localStorage.setItem(k, JSON.stringify(v)); }catch(e){} }
+
+function esc(s){ return s.replace(/[&<>]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;"}[c])); }
+function fmt(t){
+  return esc(t).replace(/```(?:\w+)?\n?([\s\S]*?)```/g, (_,c)=>"<pre><code>"+c+"</code></pre>")
+               .replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+}
+function render(){
+  const box = $("chat");
+  box.innerHTML = "";
+  if(!msgs.length){
+    box.innerHTML = '<div class="empty">Tanya apa saja. Atur API key dulu di Pengaturan.</div>';
+    return;
+  }
+  for(const m of msgs){
+    const d = document.createElement("div");
+    d.className = "msg " + (m.role==="user" ? "me" : "bot");
+    if(m.role==="user") d.textContent = m.text; else d.innerHTML = fmt(m.text);
+    box.appendChild(d);
+  }
+  box.scrollTop = box.scrollHeight;
+}
+
+async function ask(){
+  const hist = msgs.slice(-20);
+  if(cfg.prov === "gemini"){
+    const url = "https://generativelanguage.googleapis.com/v1beta/models/" + encodeURIComponent(cfg.model) + ":generateContent?key=" + encodeURIComponent(cfg.key);
+    const r = await fetch(url, {method:"POST", headers:{"Content-Type":"application/json"},
+      body: JSON.stringify({contents: hist.map(m => ({role: m.role==="user" ? "user" : "model", parts:[{text:m.text}]}))})});
+    const j = await r.json();
+    if(!r.ok) throw new Error(j.error?.message || "Permintaan gagal ("+r.status+")");
+    return j.candidates?.[0]?.content?.parts?.map(p=>p.text).join("") || "(jawaban kosong)";
+  }
+  const base = cfg.prov === "groq" ? "https://api.groq.com/openai/v1/chat/completions" : "https://openrouter.ai/api/v1/chat/completions";
+  const r = await fetch(base, {method:"POST", headers:{"Content-Type":"application/json","Authorization":"Bearer "+cfg.key},
+    body: JSON.stringify({model: cfg.model, messages: hist.map(m => ({role: m.role==="user" ? "user" : "assistant", content:m.text}))})});
+  const j = await r.json();
+  if(!r.ok) throw new Error(j.error?.message || "Permintaan gagal ("+r.status+")");
+  return j.choices?.[0]?.message?.content || "(jawaban kosong)";
+}
+
+$("form").addEventListener("submit", async e => {
+  e.preventDefault();
+  const t = $("input").value.trim();
+  if(!t) return;
+  if(!cfg.key){ openDlg(); return; }
+  $("input").value = ""; $("input").style.height = "auto";
+  msgs.push({role:"user", text:t}); render();
+  $("send").disabled = true;
+  try{
+    const a = await ask();
+    msgs.push({role:"assistant", text:a});
+  }catch(err){
+    msgs.push({role:"assistant", text:"Gagal: " + err.message + "\nPeriksa API key, nama model, dan koneksi internet."});
+  }
+  save("msgs", msgs); render();
+  $("send").disabled = false;
+});
+$("input").addEventListener("input", e => { e.target.style.height = "auto"; e.target.style.height = Math.min(e.target.scrollHeight,120)+"px"; });
+
+function openDlg(){
+  $("prov").value = cfg.prov; $("key").value = cfg.key; $("model").value = cfg.model;
+  $("dlg").showModal();
+}
+$("setBtn").onclick = openDlg;
+$("cancel").onclick = () => $("dlg").close();
+$("prov").onchange = () => { $("model").value = PRESET[$("prov").value].model; };
+$("save").onclick = () => {
+  cfg = {prov:$("prov").value, key:$("key").value.trim(), model:$("model").value.trim() || PRESET[$("prov").value].model};
+  save("cfg", cfg); $("dlg").close();
+};
+$("newBtn").onclick = () => { if(!msgs.length || confirm("Hapus percakapan ini?")){ msgs = []; save("msgs", msgs); render(); } };
+render();
+if("serviceWorker" in navigator){ window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch(()=>{})); }
+</script>
+</body>
+</html>
